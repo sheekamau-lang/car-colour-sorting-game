@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Color Blitz Pro</title>
+    <link rel="stylesheet" href="https://pyscript.net/releases/2024.1.1/core.css">
+    <script type="module" src="https://pyscript.net/releases/2024.1.1/core.js"></script>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; text-align: center; background: #0f0c29; color: #00d2ff; margin: 0; padding: 20px; }
+        #game-container { max-width: 450px; margin: auto; padding: 25px; background: #24243e; border-radius: 20px; box-shadow: 0 0 20px rgba(0,210,255,0.3); border: 1px solid #302b63; }
+        #timer-container { width: 100%; height: 12px; background: #1a1a2e; border-radius: 10px; margin: 15px 0; border: 1px solid #302b63; }
+        #timer-bar { width: 100%; height: 100%; background: linear-gradient(to right, #00d2ff, #3a7bd5); transition: width 0.1s linear; border-radius: 10px; }
+        .grid { display: grid; gap: 12px; justify-content: center; margin-top: 20px; }
+        .tile { width: 75px; height: 75px; border-radius: 12px; cursor: pointer; border: 2px solid transparent; transition: transform 0.1s; }
+        .tile:active { transform: scale(0.9); }
+        #high-score-display { font-size: 0.8em; color: #6a82fb; margin-top: 5px; text-transform: uppercase; letter-spacing: 1px; }
+        button { background: #3a7bd5; color: white; border: none; padding: 15px 40px; border-radius: 30px; cursor: pointer; font-weight: bold; margin-top: 20px; box-shadow: 0 4px 15px rgba(0,0,0,0.3); }
+        .hidden { display: none; }
+        h1 { margin-bottom: 5px; font-weight: 300; letter-spacing: 2px; }
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <h1>COLOR BLITZ</h1>
+        <div id="stats">
+            LEVEL <span id="level">1</span> | SCORE <span id="score">0</span>
+            <div id="high-score-display">BEST: <span id="high-score">0</span></div>
+        </div>
+        
+        <div id="timer-container"><div id="timer-bar"></div></div>
+
+        <p>FIND HEX: <strong id="target-name" style="color:white; font-family: monospace;">...</strong></p>
+        <div id="tile-grid" class="grid"></div>
+        
+        <div id="message" style="margin-top: 20px; font-weight: bold;"></div>
+        <button id="restart-btn" class="hidden">PLAY AGAIN</button>
+    </div>
+
+    <script type="py">
+        import random
+        import asyncio
+        from pyscript import document, window
+
+        # Synthesis Audio logic
+        class SoundManager:
+            def __init__(self):
+                self.ctx = window.AudioContext.new()
+
+            def play_note(self, freq, duration, type="sine"):
+                osc = self.ctx.createOscillator()
+                gain = self.ctx.createGain()
+                osc.type = type
+                osc.frequency.setValueAtTime(freq, self.ctx.currentTime)
+                gain.gain.setValueAtTime(0.1, self.ctx.currentTime)
+                gain.gain.exponentialRampToValueAtTime(0.01, self.ctx.currentTime + duration)
+                osc.connect(gain)
+                gain.connect(self.ctx.destination)
+                osc.start()
+                osc.stop(self.ctx.currentTime + duration)
+
+            def success(self):
+                self.play_note(523.25, 0.1) # C5
+                window.setTimeout(lambda: self.play_note(659.25, 0.15), 50) # E5
+
+            def failure(self):
+                self.play_note(150, 0.4, "sawtooth")
+
+        sounds = SoundManager()
+
+        state = {
+            "level": 1,
+            "score": 0,
+            "high_score": 0,
+            "time_left": 100,
+            "game_active": True
+        }
+
+        def load_high_score():
+            saved = window.localStorage.getItem("color_blitz_highscore")
+            if saved:
+                state["high_score"] = int(saved)
+                document.querySelector("#high-score").innerText = saved
+
+        async def start_timer():
+            while state["game_active"]:
+                await asyncio.sleep(0.1)
+                drain = 0.5 + (state["level"] * 0.15)
+                state["time_left"] -= drain
+                document.querySelector("#timer-bar").style.width = f"{max(0, state['time_left'])}%"
+                
+                if state["time_left"] <= 0:
+                    end_game("TIME EXPIRED!")
+                    break
+
+        def handle_click(event):
+            if not state["game_active"]: return
+            
+            clicked = event.target.getAttribute("data-color")
+            target = '#%02x%02x%02x' % state["target_color"]
+            
+            if clicked == target:
+                sounds.success()
+                state["score"] += 10
+                state["level"] += 1
+                state["time_left"] = min(100, state["time_left"] + 20)
+                start_level()
+            else:
+                end_game("SYSTEM ERROR: WRONG COLOR")
+
+        def end_game(reason):
+            state["game_active"] = False
+            sounds.failure()
+            if state["score"] > state["high_score"]:
+                window.localStorage.setItem("color_blitz_highscore", str(state["score"]))
+                document.querySelector("#high-score").innerText = str(state["score"])
+            
+            document.querySelector("#message").innerText = f"{reason}\nFINAL SCORE: {state['score']}"
+            document.querySelector("#restart-btn").classList.remove("hidden")
+
+        def start_level():
+            document.querySelector("#level").innerText = str(state["level"])
+            document.querySelector("#score").innerText = str(state["score"])
+            
+            num_tiles = min(4 + (state["level"] // 3), 12)
+            variance = max(5, 75 - (state["level"] * 5))
+            
+            state["target_color"] = (random.randint(50, 200), random.randint(50, 200), random.randint(50, 200))
+            target_hex = '#%02x%02x%02x' % state["target_color"]
+            document.querySelector("#target-name").innerText = target_hex.upper()
+            
+            grid = document.querySelector("#tile-grid")
+            grid.innerHTML = ""
+            grid.style.gridTemplateColumns = f"repeat({3 if num_tiles <= 6 else 4}, 75px)"
+            
+            tiles = [target_hex]
+            for _ in range(num_tiles-1):
+                rgb = tuple(max(0, min(255, c + random.randint(-variance, variance))) for c in state["target_color"])
+                tiles.append('#%02x%02x%02x' % rgb)
+            
+            random.shuffle(tiles)
+            for color in tiles:
+                tile = document.createElement("div")
+                tile.className = "tile"
+                tile.style.backgroundColor = color
+                tile.setAttribute("data-color", color)
+                tile.onclick = handle_click
+                grid.appendChild(tile)
+
+        def restart_game(event):
+            state.update({"level": 1, "score": 0, "time_left": 100, "game_active": True})
+            document.querySelector("#restart-btn").classList.add("hidden")
+            document.querySelector("#message").innerText = ""
+            start_level()
+            asyncio.create_task(start_timer())
+
+        load_high_score()
+        document.querySelector("#restart-btn").onclick = restart_game
+        start_level()
+        asyncio.create_task(start_timer())
+    </script>
+</body>
+</html>
